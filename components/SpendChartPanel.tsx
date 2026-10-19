@@ -21,6 +21,14 @@ function fmtB(v: number): string {
   return `$${(v * 1000).toFixed(0)}M`;
 }
 
+// Axis-tick formatter: handles $0 and fractional billions (e.g. 1.5 → "$1.5B")
+function fmtTick(v: number): string {
+  if (v === 0)   return "$0";
+  if (v >= 1000) return `$${(v / 1000).toFixed(1)}T`;
+  if (v >= 1)    return Number.isInteger(v) ? `$${v}B` : `$${v.toFixed(1)}B`;
+  return `$${Math.round(v * 1000)}M`;
+}
+
 function toX(i: number, total: number): number {
   return PAD.l + (i / (total - 1)) * CW;
 }
@@ -118,13 +126,23 @@ function buildSeries(
 }
 
 // ─── Axis helpers ─────────────────────────────────────────────────────────────
-function yTicks(maxB: number): number[] {
-  const STEPS = [1, 2, 5, 10, 25, 50, 100, 200, 250, 500, 750, 1000, 1500];
-  const step  = STEPS.find((s) => maxB / s >= 3 && maxB / s <= 7) ??
-                STEPS.find((s) => maxB / s <= 7) ?? 500;
-  const out: number[] = [0];
-  for (let v = step; v <= maxB * 1.05; v += step) out.push(v);
-  return out;
+/**
+ * Compute a "nice" Y-axis: round the peak up to a clean step so the top
+ * gridline always sits at or above the data, with 4–6 intervals.
+ * Returns { maxB } (the chart's top value) and the tick array.
+ */
+function niceScale(peak: number): { maxB: number; ticks: number[] } {
+  const STEPS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000];
+  for (const step of STEPS) {
+    const ints = Math.ceil((peak * 1.04) / step);
+    if (ints <= 6) {
+      const ticks = Array.from({ length: ints + 1 }, (_, i) => +(i * step).toFixed(4));
+      return { maxB: ints * step, ticks };
+    }
+  }
+  const step = 2000;
+  const ints = Math.ceil((peak * 1.04) / step);
+  return { maxB: ints * step, ticks: Array.from({ length: ints + 1 }, (_, i) => +(i * step).toFixed(4)) };
 }
 
 function xLabels(ts: number[]): { idx: number; label: string }[] {
@@ -218,8 +236,8 @@ export default function SpendChartPanel({
     ? chart.parties.filter((p) => p.confidence !== "none" && parties[p.key])
     : [];
 
-  const maxB  = Math.max(...combined, ...Object.values(parties).flat()) * 1.08;
-  const ticks = yTicks(maxB);
+  const peak  = Math.max(...combined, ...Object.values(parties).flat());
+  const { maxB, ticks } = niceScale(peak);
   const xlabs = xLabels(timestamps);
   const N     = timestamps.length;
 
@@ -307,7 +325,7 @@ export default function SpendChartPanel({
             {ticks.map((t) => (
               <text key={t} x={PAD.l - 6} y={toY(t, maxB) + 4}
                 textAnchor="end" fontSize={10} fill="#374151" fontFamily="monospace">
-                {fmtB(t)}
+                {fmtTick(t)}
               </text>
             ))}
 

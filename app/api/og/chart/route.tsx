@@ -40,8 +40,8 @@ function fmtRate(v: number): string {
 function fmtAxis(v: number): string {
   if (v === 0)   return "$0";
   if (v >= 1000) return `$${(v / 1000).toFixed(1)}T`;
-  if (v >= 1)    return `$${v.toFixed(0)}B`;
-  return `$${(v * 1000).toFixed(0)}M`;
+  if (v >= 1)    return Number.isInteger(v) ? `$${v}B` : `$${v.toFixed(1)}B`;
+  return `$${Math.round(v * 1000)}M`;
 }
 
 function fmtBspelled(b: number): string {
@@ -107,13 +107,20 @@ function toAreaPath(series: number[], maxB: number, cw: number, ch: number, ox: 
   return `M${ox.toFixed(1)},${ch} L${pts.join(" L")} L${(ox + cw).toFixed(1)},${ch} Z`;
 }
 
-function yTicks(maxB: number): number[] {
-  const STEPS = [1, 2, 5, 10, 25, 50, 100, 200, 250, 500, 750, 1000, 1500];
-  const step  = STEPS.find(s => maxB / s >= 3 && maxB / s <= 6) ??
-                STEPS.find(s => maxB / s <= 6) ?? 500;
-  const out: number[] = [0];
-  for (let v = step; v <= maxB * 1.05; v += step) out.push(v);
-  return out;
+// Round the data peak up to a clean step so the top gridline always sits at or
+// above the data, with 4–6 intervals. Returns the chart top value and ticks.
+function niceScale(peak: number): { maxB: number; ticks: number[] } {
+  const STEPS = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000];
+  for (const step of STEPS) {
+    const ints = Math.ceil((peak * 1.04) / step);
+    if (ints <= 6) {
+      const ticks = Array.from({ length: ints + 1 }, (_, i) => +(i * step).toFixed(4));
+      return { maxB: ints * step, ticks };
+    }
+  }
+  const step = 2000;
+  const ints = Math.ceil((peak * 1.04) / step);
+  return { maxB: ints * step, ticks: Array.from({ length: ints + 1 }, (_, i) => +(i * step).toFixed(4)) };
 }
 
 function xLabels(ts: number[]): { pct: number; label: string }[] {
@@ -229,8 +236,8 @@ export async function GET(request: Request) {
   const activePts = chart.parties.filter(p => p.confidence !== "none" && parties[p.key]);
   const isMulti   = chart.mode === "multi" && activePts.length > 0;
 
-  const maxB  = Math.max(...combined, ...Object.values(parties).flat()) * 1.1;
-  const ticks = yTicks(maxB);
+  const peak  = Math.max(...combined, ...Object.values(parties).flat());
+  const { maxB, ticks } = niceScale(peak);
   const xlabs = xLabels(ts);
 
   // Chart height in base units; scale for actual px
